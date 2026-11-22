@@ -338,7 +338,7 @@ def configurar_lambda(aws, pasta, estado, raiz):
     digest = base64.b64encode(hashlib.sha256(pacote.read_bytes()).digest()).decode("ascii")
     tags = {"Projeto": "StreamGuard", "Implantacao": estado["id"]}
     configuracao = {"FunctionName": nome, "Runtime": "python3.12", "Role": estado["parametros"]["role_lambda"],
-                    "Handler": "lambda_function.lambda_handler", "Timeout": 180, "MemorySize": 1024,
+                    "Handler": "lambda_function.lambda_handler", "Timeout": 300, "MemorySize": 1024,
                     "Environment": {"Variables": {"S3_BUCKET": estado["bucket"], "GOLD_JANELA_MINUTOS": "5", "RETENCAO_DIAS": "90"}},
                     "Layers": [camada]}
     try:
