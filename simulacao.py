@@ -71,6 +71,12 @@ class SimuladorMetricas:
         carga_alvo = cpu / 100 * self.CPU_LOGICOS * (1 + max(cpu - 85, 0) / 50)
         for indice, janela in enumerate((60, 300, 900)):
             self._cargas[indice] += (carga_alvo - self._cargas[indice]) * (1 - math.exp(-1 / janela))
+        perda_por_cenario = {
+            "normal": self.random.choices((0, 5), (95, 5))[0],
+            "elevada": self.random.choices((0, 5, 10), (10, 70, 20))[0],
+            "critica": self.random.choices((5, 10, 15, 20), (10, 40, 35, 15))[0],
+            "recuperacao": self.random.choices((0, 5), (85, 15))[0],
+        }
         self.estado = {
             "uso_cpu": cpu,
             "carga_1m": round(self._cargas[0], 4),
@@ -83,6 +89,7 @@ class SimuladorMetricas:
             "taxa_escrita_disco": round(escrita, 2),
             "taxa_envio_rede": round(envio, 2),
             "taxa_recebimento_rede": round(recebimento, 2),
+            "perda_pacotes": perda_por_cenario[self.cenario],
         }
 
     def capturar_metricas(self, tipos, campos, servidor_id, timestamp):

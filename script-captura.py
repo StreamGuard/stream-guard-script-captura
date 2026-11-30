@@ -5,7 +5,9 @@ from configuracao_captura import adicionar_argumentos, obter_modo, obter_diretor
 from simulacao import SimuladorMetricas
 from lotes import LotesCaptura
 import platform
+import re
 import socket
+import subprocess
 import requests
 import os
 import psutil
@@ -56,7 +58,8 @@ def montar_metricas():
         ],
         "REDE": [
             {"tipo": "TAXA_ENVIO_REDE", "nome": "Taxa de envio da rede", "unidade": "bytes/s"},
-            {"tipo": "TAXA_RECEBIMENTO_REDE", "nome": "Taxa de recebimento da rede", "unidade": "bytes/s"}
+            {"tipo": "TAXA_RECEBIMENTO_REDE", "nome": "Taxa de recebimento da rede", "unidade": "bytes/s"},
+            {"tipo": "PERDA_PACOTES", "nome": "Perda de pacotes ICMP para 8.8.8.8", "unidade": "%"}
         ]
     }
 
@@ -287,8 +290,63 @@ def obter_campos_metricas():
         "TAXA_LEITURA_DISCO": "taxa_leitura_disco",
         "TAXA_ESCRITA_DISCO": "taxa_escrita_disco",
         "TAXA_ENVIO_REDE": "taxa_envio_rede",
-        "TAXA_RECEBIMENTO_REDE": "taxa_recebimento_rede"
+        "TAXA_RECEBIMENTO_REDE": "taxa_recebimento_rede",
+        "PERDA_PACOTES": "perda_pacotes"
     }
+
+
+# Envia vinte sondas ICMP para obter uma resolução de cinco pontos percentuais.
+def medir_perda_pacotes():
+    destino = "8.8.8.8"
+    quantidade = 20
+    sistema = platform.system()
+
+    if sistema == "Windows":
+        comando = ["ping", "-n", str(quantidade), "-w", "1000", destino]
+    elif sistema == "Linux":
+        comando = ["ping", "-n", "-c", str(quantidade), "-W", "1", destino]
+    else:
+        raise RuntimeError("A sonda de perda de pacotes está configurada para Windows e Linux.")
+
+    ambiente = os.environ.copy()
+    if sistema != "Windows":
+        ambiente["LC_ALL"] = "C"
+
+    resultado = subprocess.run(
+        comando,
+        capture_output=True,
+        text=True,
+        timeout=25,
+        env=ambiente,
+        check=False
+    )
+    saida = resultado.stdout + resultado.stderr
+
+    if sistema == "Windows":
+        enviados = re.search(r"(?:sent|enviados?)\s*=\s*(\d+)", saida, re.IGNORECASE)
+        recebidos = re.search(r"(?:received|recebidos?)\s*=\s*(\d+)", saida, re.IGNORECASE)
+    else:
+        resumo = re.search(
+            r"(\d+)\s+packets transmitted,\s*(\d+)\s+(?:packets )?received",
+            saida,
+            re.IGNORECASE
+        )
+        enviados = resumo.group(1) if resumo else None
+        recebidos = resumo.group(2) if resumo else None
+
+    if sistema == "Windows":
+        enviados = enviados.group(1) if enviados else None
+        recebidos = recebidos.group(1) if recebidos else None
+
+    if enviados is None or recebidos is None:
+        raise RuntimeError("O comando ping não retornou um resumo de pacotes reconhecido.")
+
+    enviados = int(enviados)
+    recebidos = int(recebidos)
+    if enviados <= 0 or recebidos > enviados:
+        raise RuntimeError("O comando ping retornou contagens de pacotes inválidas.")
+
+    return round((enviados - recebidos) / enviados * 100, 2)
 
 
 # Consulta os recursos necessários às métricas solicitadas nesta rodada.
@@ -361,6 +419,9 @@ def capturar_metricas(tipos):
             contador_inicial, contador_final, campo, segundos
         )
 
+    if "PERDA_PACOTES" in tipos:
+        valores["perda_pacotes"] = medir_perda_pacotes()
+
     dados = {
         "servidor_id": server_id,
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -383,7 +444,7 @@ def iniciar_monitoramento(configuracoes, intervalo_processos=40, intervalo_atual
         "servidor_id", "timestamp", "uso_cpu", "carga_1m",
         "carga_5m", "carga_15m", "uso_ram", "ram_disponivel",
         "uso_disco", "taxa_leitura_disco", "taxa_escrita_disco",
-        "taxa_envio_rede", "taxa_recebimento_rede",
+        "taxa_envio_rede", "taxa_recebimento_rede", "perda_pacotes",
         "memoria_total", "disco_total", "uptime", "capacidade_rede"
     ]
 
