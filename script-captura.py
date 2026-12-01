@@ -65,6 +65,18 @@ def montar_metricas():
 
 # Solicita à API o cadastro ou a identificação do equipamento existente.
 def cadastrar_servidor(modo="real"):
+    servidor_existente = os.getenv("CAPTURA_SERVIDOR_ID", "").strip()
+    if servidor_existente:
+        if modo != "simulado":
+            raise ValueError("CAPTURA_SERVIDOR_ID só pode ser usado no modo simulado.")
+        if not servidor_existente.isdigit() or int(servidor_existente) <= 0:
+            raise ValueError("CAPTURA_SERVIDOR_ID deve ser um ID positivo.")
+
+        servidor_id = int(servidor_existente)
+        # A API confirma que o servidor indicado pertence à empresa autenticada.
+        api.pedir("GET", f"/metricas/configuracoes/{servidor_id}?empresa_id={empresa_id}")
+        return {"id": servidor_id}
+
     identidade = carregar_identidade(socket.gethostname())
     server_info = {
         "empresa_id": empresa_id,
@@ -183,7 +195,8 @@ def realizar_login(modo="real"):
     global server_id
     server_id = servidor["id"]
 
-    console.print(f"[green]✓[/green] Servidor identificado: [bold]{servidor.get('hostname', socket.gethostname())}[/bold]")
+    nome_servidor = servidor.get("hostname") or f"ID {servidor['id']}"
+    console.print(f"[green]✓[/green] Servidor identificado: [bold]{nome_servidor}[/bold]")
 
     # Componentes
     with console.status("[cyan]Detectando componentes...[/cyan]", spinner="dots"):
