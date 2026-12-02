@@ -88,7 +88,7 @@ bronze/processos_<id>/<lote>.csv
 bronze/lotes-concluidos/<lote>.json
 ```
 
-A instalação central é coordenada por `provisionar.py`, `iniciar-ec2.sh` e `instalar.sh`. Ela prepara os quatro repositórios na EC2, sem iniciar a captura nessa máquina. A API utiliza `develop`; captura, ETL e Java utilizam `main`.
+A infraestrutura da API, do banco e do worker Java está no repositório `streamguard-infraestrutura`. Este repositório contém somente o agente de captura e seus comandos de execução; a captura não é iniciada automaticamente na EC2.
 
 Lotes simulados têm identificação `simulado_`. Os marcadores Bronze contêm `lote`, `concluido_em_utc` e `objetos` em ambos os modos. Os nomes de processos também são identificados como `SIMULADO`. O remetente impede enviar um lote cuja identificação não corresponda ao modo selecionado. A separação local dos lotes evita misturas acidentais no envio; ambos os modos usam o mesmo servidor, os mesmos caminhos S3 e as mesmas colunas CSV.
 
@@ -101,41 +101,13 @@ O agente autentica uma vez, conserva o cookie com requests.Session e usa o token
 
 identidade-agente.json guarda somente a identidade da instalação, sem senha ou cookie. Para instalações novas, o código usa UUID; ele não é o servidor_id nem uma credencial. O código é independente do modo e permanece após reinícios e mudanças de hostname. Não copie esse arquivo entre máquinas. Na primeira associação, códigos legados real/simulado são consultados pelo endpoint existente; um único vínculo da mesma empresa pode ser reutilizado sem alterar o registro. Havendo múltiplos vínculos ou empresa incompatível, a inicialização para com erro. Arquivo inválido também exige revisão, sem reset automático. O MySQL continua sendo a fonte do ID.
 
-Copie .env.example para .env apenas se .env ainda não existir. O modelo versionado é autoexplicativo; o arquivo preenchido permanece privado e ignorado. Git não ignora alterações pessoais de um arquivo já rastreado: por isso .env não deve ser versionado. Na revisão de commit, confira git ls-files -- .env e nunca publique senhas, cookies, certificados privados ou a identidade local.
+Copie `.env.example` para `.env` apenas se `.env` ainda não existir. O arquivo preenchido permanece privado e ignorado. Nunca publique senhas, cookies, certificados privados ou a identidade local.
 
 Todos os pedidos têm timeout; redirecionamentos não são seguidos. Um 401 permite uma reautenticação e uma nova tentativa; 403/409 interrompem o cadastro. Falha no cadastro impede iniciar uma captura parcialmente configurada. Falhas posteriores na consulta de configurações preservam a última configuração válida, conforme o comportamento existente.
 
-## Provisionamento de uma implantação nova
+## Infraestrutura
 
-Execute no computador autorizado com Python 3.10+, AWS CLI v2 e OpenSSH. Configure o perfil temporário `streamguard` pelos meios do laboratório. Tenha o arquivo da chave SSH de um key pair EC2 existente. O instalador não cria Role, key pair, VPC ou subnet.
-
-O comando abaixo consulta a identidade, resolve a imagem Canonical Ubuntu 24.04 LTS x86_64, identifica uma subnet existente com saída por Internet Gateway e faz dry-run EC2. Não cria recursos:
-
-```powershell
-python provisionar.py --chave-ssh C:/caminho/chave.pem --rede IP_PUBLICO_DA_REDE/32 --diretorio C:/caminho/implantacao-nova
-```
-
-Se o nome do key pair for diferente do nome do arquivo, informe `--nome-chave`. `--subnet` permite selecionar uma subnet existente. O instance profile padrão é `LabInstanceProfile`; `--perfil-instancia` seleciona outro já autorizado. `--perfil` seleciona o perfil AWS local. A região é `us-east-1`, a instância é `t3.medium`, com 30 GiB gp3 criptografados e créditos de CPU standard. Não são feitas perguntas sobre orçamento.
-
-Após autorização para criar recursos, repita o comando com a mesma pasta e `--executar`. Será exigida a confirmação `CRIAR <identificador>` exibida no plano. A primeira instalação pede razão social, CNPJ, nome, e-mail e senha pessoal do Admin inicial (mínimo 12 caracteres). Sem `--rede`, o IPv4 público atual é detectado por checkip.amazonaws.com e api.ipify.org e exibido como `/32`; respostas divergentes interrompem o plano. IP privado e faixas amplas são recusados. A confirmação de criação informa explicitamente esse CIDR para TCP 3333 e SSH 22; nenhuma regra é aplicada no planejamento. A detecção é repetida em cada execução para evitar usar silenciosamente a rede de uma conexão anterior. Não são solicitados IDs de servidor, bucket manual, token Jira ou credenciais AWS permanentes. Use o e-mail de um Admin da empresa; o domínio reservado @streamguard.com não fornece o vínculo empresarial esperado pela captura no login atual.
-
-O bucket recebe nome `streamguard-DDMMAA-<sufixo>-<tentativa>` e é sempre novo. Nomes existentes são ignorados; resultados de criação incertos interrompem a execução para conferência. O bucket recebe Block Public Access, propriedade BucketOwnerEnforced e criptografia SSE-S3. Nenhum bucket de outra implantação é esvaziado ou configurado.
-
-O grupo exclusivo libera somente TCP 22 e 3333 para a rede informada; `0.0.0.0/0` é rejeitado. MySQL não publica porta. A EC2 recebe a Role existente, IMDSv2 obrigatório e hop limit 2 para os SDKs nos contêineres. Nenhuma chave AWS é copiada para a instância.
-
-### Serviços centrais
-
-O bootstrap usa Git com atualização somente fast-forward e recusa checkouts alterados, branches inesperadas ou commits locais desconhecidos. Antes de executar na AWS, os scripts desta automação precisam estar publicados na branch `main` da captura.
-
-Docker Compose executa MySQL 8, Node 22/API e Java 21. A API usa `DB_HOST=banco`; Java consulta `http://api:3333` pela rede do Compose. Os volumes `dados_mysql` e `estado_java` preservam os dados e o controle de ocorrências nas reinicializações normais. Não execute comandos que removam esses volumes. A ETL mantém seu Python e o timer systemd já existente, a cada cinco minutos após o término da execução anterior.
-
-O banco vazio recebe somente as tabelas do SQL atual, os quatro perfis e a empresa/Admin informados. Dados de exemplo e DROP DATABASE do arquivo acadêmico não são executados. O hash inicial utiliza o formato SHA-256 já esperado pelo login, sem migração de senhas. Banco não vazio sem confirmação local desta implantação é recusado; falhas durante o DDL exigem revisão, sem excluir ou escolher dados automaticamente. A API recebe um usuário MySQL próprio com SELECT/INSERT/UPDATE/DELETE.
-
-`api.env`, `banco.env` e `java.env` ficam fora dos repositórios, com permissão restrita; o `.env` da ETL é criado apenas quando ausente. Arquivos existentes incompatíveis são preservados e interrompem a instalação. A sessão acadêmica usa `SESSION_COOKIE_SECURE=false`, `APP_ORIGIN` HTTP exata, HttpOnly, SameSite e CSRF existentes. HTTP não criptografa senhas ou cookies; o acesso fica limitado à rede autorizada.
-
-A senha do Admin passa somente pela entrada privada do SSH e não fica no plano. As senhas técnicas e o segredo da sessão são gerados na EC2. O primeiro vínculo SSH usa accept-new e guarda known_hosts na pasta da implantação; mudanças posteriores de chave são recusadas. A chave inicial ainda precisa ser conferida pelo responsável pelo acesso.
-
-Jira permanece com `JIRA_ENVIAR=false`. Seu token e a automação Jira → Slack serão configurados e validados separadamente, com autorização. Nenhuma credencial Jira é fornecida ao contêiner Web.
+A instalação da EC2, os containers, o banco, a API e o worker Java são documentados e executados pelo repositório `streamguard-infraestrutura`. A ETL de produção é executada pela AWS Lambda, acionada pelo EventBridge; a máquina de captura apenas envia os lotes para a Bronze do S3.
 
 ### Máquina de captura
 
@@ -150,7 +122,7 @@ No Linux, use `.venv/bin/python executar.py`. Para preparar o modo simulado, inf
 
 O preparador cria `.env` a partir do modelo e instala somente as dependências da captura. `--somente-config` não instala pacotes. Um `.env` existente divergente é preservado, sem atualização silenciosa de bucket, API ou modo. Reveja-o antes de mudar de implantação; não remova a identidade para tentar corrigir conflitos. O login pessoal continua interativo quando as credenciais não estão no ambiente. O perfil AWS local precisa permitir o envio ao bucket da implantação.
 
-Distribua `.env.example` e o arquivo de conexão sem segredos. O `.env` preenchido permanece privado e ignorado; um arquivo rastreado pelo Git não fica protegido apenas por `.gitignore`.
+Distribua `.env.example` e o arquivo de conexão sem segredos. O `.env` preenchido permanece privado e ignorado.
 
 ### Reexecução e validação
 
@@ -160,6 +132,6 @@ A instalação verifica a consulta da API ao MySQL, o agendamento da ETL, a leit
 
 O perfil local precisa de STS GetCallerIdentity; leituras EC2 de imagem/rede/key pairs; SSM GetParameter público; IAM GetInstanceProfile e PassRole; EC2 RunInstances/CreateTags/CreateSecurityGroup/AuthorizeSecurityGroupIngress; S3 HeadBucket/CreateBucket/PutBucketTagging/PutBucketPublicAccessBlock/PutEncryptionConfiguration. A Role da EC2 precisa listar/ler Bronze e Silver e publicar Silver/Gold/qualidade; o perfil da captura precisa publicar CSVs e marcadores Bronze. Em termos de IAM, HeadBucket/ListObjectsV2 exigem `s3:ListBucket`; a criação com ObjectOwnership explícito também exige `s3:PutBucketOwnershipControls`. O processamento usa `s3:GetObject` e `s3:PutObject`; uploads multipart podem precisar de `s3:AbortMultipartUpload` para encerrar tentativas falhas. O dry-run EC2 não comprova todas as permissões S3 nem as permissões efetivas da Role. O laboratório pode bloquear ações; o instalador informa a falha e não modifica IAM automaticamente.
 
-Diagnóstico na EC2: `sudo docker compose --project-name streamguard -f ~/streamguard/compose.yaml ps` e `systemctl status streamguard-etl.timer`. Examine arquivos privados e logs somente com cuidado para não divulgar credenciais; não execute `docker compose config` em relatórios públicos, pois expande variáveis de ambiente.
+Diagnóstico da aplicação na EC2 pertence ao repositório `streamguard-infraestrutura`. Examine arquivos privados e logs somente com cuidado para não divulgar credenciais.
 
 Referências: [RunInstances e client token](https://docs.aws.amazon.com/cli/latest/reference/ec2/run-instances.html), [imagens Ubuntu por parâmetro público](https://ubuntu.com/aws/docs/aws-how-to/instances/find-ubuntu-images/) e [configuração de serviços Compose](https://docs.docker.com/reference/compose-file/services/).
